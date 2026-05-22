@@ -1,0 +1,564 @@
+{% extends 'shared/base.html' %}
+{% block title %}All Jobs — Maktronics{% endblock %}
+{% block page_title %}All Jobs{% endblock %}
+{% block page_sub %}{{ jobs|length }} job(s) found{% endblock %}
+
+{% block nav %}
+{% if has_perm('create_job') %}
+<a href="/admin/jobs/new" class="btn btn-primary" style="display:flex;margin:0 8px 12px;justify-content:center;font-size:13px">➕ New Job</a>
+{% endif %}
+<div class="nav-section">
+  <div class="nav-label">Main</div>
+  <a href="/admin" class="nav-item"><span class="icon">📊</span> Dashboard</a>
+  <a href="/admin/jobs" class="nav-item active"><span class="icon">🔧</span> All Jobs</a>
+  <a href="/admin/products" class="nav-item"><span class="icon">📦</span> Products</a>
+  <a href="/admin/parties" class="nav-item"><span class="icon">🏢</span> Parties</a>
+</div>
+<div class="nav-section">
+  <div class="nav-label">Account</div>
+  <a href="/admin/change-password" class="nav-item"><span class="icon">🔐</span> Change Password</a>
+</div>
+{% endblock %}
+
+{% block bn_dashboard %}{% endblock %}
+{% block bn_jobs %}active{% endblock %}
+
+{% block mobile_actions %}
+{% if has_perm('create_job') %}
+<div class="mobile-action-bar">
+  <a href="/admin/jobs/new" class="btn btn-primary">➕ New Job</a>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<!-- FILTERS -->
+<div class="card mb-6" style="padding:14px 16px">
+  <form method="GET" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+    <div class="form-group" style="margin:0;flex:1;min-width:160px">
+      <label class="form-label">Search</label>
+      <input type="text" name="search" class="form-control" placeholder="Job ID, customer, phone..." value="{{ search }}">
+    </div>
+    <div class="form-group" style="margin:0;min-width:150px">
+      <label class="form-label">Status</label>
+      <select name="status" class="form-control">
+        <option value="">All Statuses</option>
+        {% for key, val in status_flow.items() %}
+        <option value="{{ key }}" {% if status_filter == key %}selected{% endif %}>{{ val.icon }} {{ val.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div style="display:flex;gap:8px;align-items:flex-end">
+      <button type="submit" class="btn btn-primary" style="height:40px">🔍 Filter</button>
+      <a href="/admin/jobs" class="btn btn-secondary" style="height:40px">Clear</a>
+  
+  <!-- ✅ ADD SCANNER BUTTON HERE -->
+  <button type="button" onclick="openScannerModal()" class="btn btn-primary" 
+          style="height:40px;display:flex;align-items:center;gap:6px;background:linear-gradient(135deg, #667eea 0%, #764ba2 100%);border:none">
+    📷 Scan QR
+  </button>
+      <!-- Export dropdown -->
+      <div style="position:relative;display:inline-block" id="exportDropdownWrap">
+        <button type="button" id="exportDropdownBtn"
+                style="height:40px;display:flex;align-items:center;gap:6px"
+                class="btn btn-secondary"
+                onclick="toggleExportDropdown(event)">
+          📊 Export ▾
+        </button>
+        <div id="exportDropdownMenu"
+             style="display:none;position:absolute;right:0;top:44px;z-index:200;background:var(--card);border:1px solid var(--border);border-radius:10px;min-width:200px;box-shadow:0 8px 24px rgba(0,0,0,0.3);padding:6px 0">
+          <a href="/admin/jobs/export{% if status_filter or search %}?status={{ status_filter }}&search={{ search }}{% endif %}"
+             class="dropdown-item" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px;color:var(--text);text-decoration:none;border-radius:6px;margin:2px 4px;transition:background 0.15s"
+             onmouseover="this.style.background='var(--hover)'" onmouseout="this.style.background=''">
+            📥 Export Current View
+          </a>
+          <a href="/admin/jobs/export"
+             class="dropdown-item" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px;color:var(--text);text-decoration:none;border-radius:6px;margin:2px 4px;transition:background 0.15s"
+             onmouseover="this.style.background='var(--hover)'" onmouseout="this.style.background=''">
+            📊 Export All Jobs
+          </a>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+<!-- ═══ QR CODE SCANNER MODAL (Working Version) ═══════════════════════════════ -->
+<div id="scannerModal" style="display:none; position:fixed; inset:0; z-index:1001; background:rgba(0,0,0,0.85); align-items:flex-start; justify-content:center; overflow-y:auto; backdrop-filter: blur(4px);">
+  <div style="background: var(--card); border-radius: 28px; width: 95%; max-width: 550px; margin: 20px; overflow-y: auto; max-height: 95vh; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);">
+    
+    <div style="padding: 20px 24px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white;">
+      <div style="display: flex; align-items: center; justify-content: space-between;">
+        <div>
+          <div style="font-size: 22px; font-weight: 700;">Scan QR Code</div>
+          <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">Position the code in front of camera</div>
+        </div>
+        <button onclick="closeScannerModal()" style="background: rgba(255,255,255,0.2); border: none; color: white; cursor: pointer; font-size: 24px; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+          ✕
+        </button>
+      </div>
+    </div>
+    
+    <div style="padding: 24px;">
+      <div id="scanner-video-container" style="position: relative; background: #000; border-radius: 20px; overflow: hidden; min-height: 350px;">
+        <video id="scanner-video" style="width: 100%; border-radius: 20px; background: #000;"></video>
+        <canvas id="scanner-canvas" style="display:none"></canvas>
+        <div id="scanner-guide" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 70%; height: 70%; border: 2px solid rgba(102, 126, 234, 0.6); border-radius: 16px; box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.2); pointer-events: none;"></div>
+      </div>
+      
+      <div id="scanner-result" style="margin-top: 16px; padding: 14px; border-radius: 16px; display: none;"></div>
+      
+      <div class="info-banner blue" style="margin-top: 20px; padding: 12px; text-align: center; font-size: 12px; border-radius: 16px;">
+        💡 Tip: Ensure good lighting and hold the QR code steady
+      </div>
+    </div>
+    
+    <div style="padding: 16px 24px; border-top: 1px solid var(--border); display: flex; gap: 12px; justify-content: flex-end; background: var(--bg2);">
+      <button onclick="stopScanner()" class="btn btn-secondary" style="padding: 8px 20px;">Stop</button>
+      <button onclick="restartScanner()" class="btn btn-primary" style="padding: 8px 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border: none;">Restart</button>
+    </div>
+  </div>
+</div>
+
+
+<!-- BULK ACTION BAR (shown when checkboxes selected) -->
+<div id="bulkActionBar"
+     style="display:none;background:rgba(74,158,255,0.1);border:1px solid rgba(74,158,255,0.35);border-radius:10px;padding:10px 16px;margin-bottom:12px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+  <span style="font-size:13px;font-weight:600;color:var(--accent)">
+    <span id="selectedCount">0</span> job(s) selected
+  </span>
+  <div style="display:flex;gap:8px;align-items:center">
+    <button type="button" class="btn btn-secondary btn-xs" onclick="clearAllSelections()">✕ Deselect All</button>
+    {% if has_perm('delete_job') %}
+    <button type="button" class="btn btn-danger btn-xs" onclick="openBulkDeleteModal()">🗑️ Delete Selected</button>
+    {% endif %}
+  </div>
+</div>
+
+<!-- STATUS PILLS — scrollable on mobile -->
+<div style="display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;margin-bottom:16px;padding-bottom:4px;-webkit-overflow-scrolling:touch;scrollbar-width:none">
+  <a href="/admin/jobs" class="btn btn-xs {% if not status_filter %}btn-primary{% else %}btn-secondary{% endif %}" style="flex-shrink:0">All</a>
+  {% for key, val in status_flow.items() %}
+  <a href="/admin/jobs?status={{ key }}" class="btn btn-xs {% if status_filter == key %}btn-primary{% else %}btn-secondary{% endif %}" style="flex-shrink:0">{{ val.icon }} {{ val.label }}</a>
+  {% endfor %}
+</div>
+
+<!-- TABLE (hidden on mobile, replaced by cards) -->
+<div class="table-wrap">
+  {% if jobs %}
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36px">
+          <input type="checkbox" id="selectAllCheckbox" onchange="toggleSelectAll(this)"
+                 style="width:16px;height:16px;cursor:pointer;accent-color:var(--accent)">
+        </th>
+        <th>Job ID</th>
+        <th>Customer</th>
+        <th>Item</th>
+        <th>Technician</th>
+        <th>Status</th>
+        <th>Amount</th>
+        <th>Payment</th>
+        <th>Updated</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr id="row-{{ job.job_id }}">
+        <td>
+          <input type="checkbox" class="job-checkbox" value="{{ job.job_id }}"
+                 onchange="updateBulkBar()"
+                 style="width:16px;height:16px;cursor:pointer;accent-color:var(--accent)">
+        </td>
+        <td><code style="font-size:11px;color:var(--accent)">{{ job.job_id }}</code></td>
+        <td>
+          <div style="font-weight:500">{{ job.customer_name or '—' }}</div>
+          <div style="font-size:11px;color:var(--muted)">{{ job.customer_phone or '' }}</div>
+        </td>
+        <td>
+          <div>{{ job.item_type or '—' }}</div>
+          <div style="font-size:11px;color:var(--muted)">{{ (job.item_description or '')[:28] }}{% if job.item_description and job.item_description|length > 28 %}…{% endif %}</div>
+        </td>
+        <td>{{ job.tech_name or '<span style="color:var(--muted)">—</span>'|safe }}</td>
+        <td>
+          {% set s = status_flow.get(job.status, {'label': job.status, 'icon': '•'}) %}
+          <span class="badge badge-{{ job.status }}">{{ s.icon }} {{ s.label }}</span>
+        </td>
+        <td>{% if job.total_amount %}<span style="color:var(--green);font-weight:600">₹{{ "%.0f"|format(job.total_amount) }}</span>{% else %}—{% endif %}</td>
+        <td>
+          {% if job.payment_status == 'paid' %}
+          <span class="tag" style="color:var(--green);border-color:rgba(62,207,142,.3)">✅ Paid</span>
+          {% else %}
+          <span class="tag" style="color:var(--muted)">Pending</span>
+          {% endif %}
+        </td>
+        <td style="font-size:11px;color:var(--muted);white-space:nowrap">{{ job.updated_at.strftime('%Y-%m-%d %H:%M') if job.updated_at else '—' }}</td>
+        <td>
+          <div style="display:flex;gap:5px">
+            {% if has_perm('view_jobs') or has_perm('edit_job') %}
+            <a href="/admin/jobs/{{ job.job_id }}" class="btn btn-secondary btn-xs">View →</a>
+            {% endif %}
+            {% if has_perm('delete_job') %}
+            <button type="button" class="btn btn-danger btn-xs"
+                    onclick="openDeleteModal('{{ job.job_id }}', '{{ job.customer_name|replace("'","\\'")|default("") }}')">🗑</button>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-state" style="background:var(--card)">
+    <div class="empty-icon">🔍</div>
+    <div>No jobs found matching your filters</div>
+    {% if has_perm('create_job') %}
+    <a href="/admin/jobs/new" style="color:var(--accent);margin-top:8px;display:inline-block">+ Create new job</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<!-- MOBILE CARD LIST -->
+<div class="job-card-list">
+  {% if jobs %}
+  {% for job in jobs %}
+  {% set s = status_flow.get(job.status, {'label': job.status, 'icon': '•'}) %}
+  <div style="position:relative">
+    <!-- Mobile checkbox -->
+    <label style="position:absolute;top:12px;right:12px;z-index:2;display:flex;align-items:center;cursor:pointer">
+      <input type="checkbox" class="job-checkbox job-checkbox-mobile" value="{{ job.job_id }}"
+             onchange="updateBulkBar()"
+             style="width:18px;height:18px;accent-color:var(--accent)">
+    </label>
+    <a href="/admin/jobs/{{ job.job_id }}" class="job-card" style="padding-right:44px">
+      <div class="job-card-top">
+        <div>
+          <div class="job-card-id">{{ job.job_id }}</div>
+          <div class="job-card-name">{{ job.customer_name or '—' }}</div>
+          <div class="job-card-phone">{{ job.customer_phone or '' }}</div>
+        </div>
+        <span class="badge badge-{{ job.status }}">{{ s.icon }} {{ s.label }}</span>
+      </div>
+      <div class="job-card-item">
+        <span>📦</span>
+        <span>{{ job.item_type or '—' }}</span>
+        {% if job.tech_name %}· 👷 {{ job.tech_name }}{% endif %}
+      </div>
+      <div class="job-card-bottom">
+        <span class="job-card-meta">{{ job.updated_at.strftime('%Y-%m-%d %H:%M') if job.updated_at else '—' }}</span>
+        <div style="display:flex;align-items:center;gap:8px">
+          {% if job.total_amount %}<span style="color:var(--green);font-weight:700;font-size:13px">₹{{ "%.0f"|format(job.total_amount) }}</span>{% endif %}
+          {% if job.payment_status == 'paid' %}<span class="tag" style="color:var(--green);border-color:rgba(62,207,142,.3);font-size:10px">✅ Paid</span>{% endif %}
+        </div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="empty-state" style="background:var(--card);border-radius:12px;border:1px solid var(--border)">
+    <div class="empty-icon">🔍</div>
+    <div>No jobs found</div>
+  </div>
+  {% endif %}
+</div>
+
+<!-- ═══ DELETE JOB MODAL ══════════════════════════════════════════════════════ -->
+<div id="deleteJobModal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.6);align-items:center;justify-content:center">
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;width:90%;max-width:420px;padding:0;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.4)">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <span style="font-weight:700;font-size:15px">🗑️ Delete Job</span>
+      <button onclick="closeDeleteModal()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:18px">✕</button>
+    </div>
+    <form id="deleteJobForm" method="POST" action="">
+      <div style="padding:20px;display:flex;flex-direction:column;gap:14px">
+        <div style="background:rgba(239,83,80,.1);border:1px solid rgba(239,83,80,.3);border-radius:8px;padding:12px;font-size:13px;color:#EF5350">
+          ⚠️ You are about to permanently delete job <strong id="deleteJobId"></strong>
+          for <strong id="deleteJobCustomer"></strong>. This cannot be undone.
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600">
+            🔐 Enter your password to confirm deletion
+          </label>
+          <input type="password" name="confirm_password" id="deletePasswordInput"
+                 class="form-control" placeholder="Your login password"
+                 autocomplete="current-password" required
+                 style="width:100%;box-sizing:border-box">
+        </div>
+      </div>
+      <div style="padding:14px 20px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end">
+        <button type="button" onclick="closeDeleteModal()" class="btn btn-secondary">Cancel</button>
+        <button type="submit" class="btn btn-danger">🗑️ Delete Job</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ═══ BULK DELETE MODAL ═════════════════════════════════════════════════════ -->
+<div id="bulkDeleteModal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.6);align-items:center;justify-content:center">
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;width:90%;max-width:460px;padding:0;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.4)">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <span style="font-weight:700;font-size:15px">🗑️ Bulk Delete Jobs</span>
+      <button onclick="closeBulkDeleteModal()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:18px">✕</button>
+    </div>
+    <form id="bulkDeleteForm" method="POST" action="/admin/jobs/bulk-delete">
+      <div style="padding:20px;display:flex;flex-direction:column;gap:14px">
+        <div style="background:rgba(239,83,80,.1);border:1px solid rgba(239,83,80,.3);border-radius:8px;padding:12px;font-size:13px;color:#EF5350">
+          ⚠️ You are about to permanently delete <strong id="bulkDeleteCount">0</strong> job(s). This cannot be undone.
+        </div>
+        <div id="bulkDeleteJobList"
+             style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--muted);max-height:120px;overflow-y:auto;line-height:1.8">
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600">
+            🔐 Enter your password to confirm bulk deletion
+          </label>
+          <input type="password" name="confirm_password" id="bulkDeletePasswordInput"
+                 class="form-control" placeholder="Your login password"
+                 autocomplete="current-password" required
+                 style="width:100%;box-sizing:border-box">
+        </div>
+        <input type="hidden" name="job_ids" id="bulkDeleteJobIds" value="">
+      </div>
+      <div style="padding:14px 20px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end">
+        <button type="button" onclick="closeBulkDeleteModal()" class="btn btn-secondary">Cancel</button>
+        <button type="submit" class="btn btn-danger">🗑️ Delete All Selected</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ── Export dropdown ─────────────────────────────────────────────────────── */
+function toggleExportDropdown(e) {
+  e.stopPropagation();
+  var menu = document.getElementById('exportDropdownMenu');
+  menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+}
+document.addEventListener('click', function() {
+  var menu = document.getElementById('exportDropdownMenu');
+  if (menu) menu.style.display = 'none';
+});
+
+/* ── Single delete modal ─────────────────────────────────────────────────── */
+function openDeleteModal(jobId, customerName) {
+  document.getElementById('deleteJobId').textContent = jobId;
+  document.getElementById('deleteJobCustomer').textContent = customerName || '—';
+  document.getElementById('deleteJobForm').action = '/admin/jobs/' + jobId + '/delete';
+  document.getElementById('deletePasswordInput').value = '';
+  var modal = document.getElementById('deleteJobModal');
+  modal.style.display = 'flex';
+  setTimeout(function() { document.getElementById('deletePasswordInput').focus(); }, 100);
+}
+function closeDeleteModal() {
+  document.getElementById('deleteJobModal').style.display = 'none';
+  document.getElementById('deletePasswordInput').value = '';
+}
+document.getElementById('deleteJobModal').addEventListener('click', function(e) {
+  if (e.target === this) closeDeleteModal();
+});
+
+/* ── Checkbox & bulk selection ───────────────────────────────────────────── */
+function getSelectedIds() {
+  return Array.from(document.querySelectorAll('.job-checkbox:checked'))
+    .map(cb => cb.value)
+    .filter((v, i, arr) => arr.indexOf(v) === i);
+}
+
+function updateBulkBar() {
+  var ids = getSelectedIds();
+  var bar = document.getElementById('bulkActionBar');
+  document.getElementById('selectedCount').textContent = ids.length;
+  bar.style.display = ids.length > 0 ? 'flex' : 'none';
+  var allBoxes = document.querySelectorAll('.job-checkbox:not(.job-checkbox-mobile)');
+  var selectAll = document.getElementById('selectAllCheckbox');
+  if (selectAll) {
+    selectAll.checked = allBoxes.length > 0 && ids.length >= allBoxes.length;
+    selectAll.indeterminate = ids.length > 0 && ids.length < allBoxes.length;
+  }
+}
+
+function toggleSelectAll(master) {
+  var allBoxes = document.querySelectorAll('.job-checkbox');
+  allBoxes.forEach(function(cb) { cb.checked = master.checked; });
+  updateBulkBar();
+}
+
+function clearAllSelections() {
+  document.querySelectorAll('.job-checkbox').forEach(function(cb) { cb.checked = false; });
+  if (document.getElementById('selectAllCheckbox'))
+    document.getElementById('selectAllCheckbox').checked = false;
+  updateBulkBar();
+}
+
+/* ── Bulk delete modal ───────────────────────────────────────────────────── */
+function openBulkDeleteModal() {
+  var ids = getSelectedIds();
+  if (ids.length === 0) return;
+  document.getElementById('bulkDeleteCount').textContent = ids.length;
+  document.getElementById('bulkDeleteJobIds').value = ids.join(',');
+  document.getElementById('bulkDeleteJobList').innerHTML = ids.map(function(id) {
+    return '<code style="color:var(--accent)">' + id + '</code>';
+  }).join('&nbsp; ');
+  document.getElementById('bulkDeletePasswordInput').value = '';
+  var modal = document.getElementById('bulkDeleteModal');
+  modal.style.display = 'flex';
+  setTimeout(function() { document.getElementById('bulkDeletePasswordInput').focus(); }, 100);
+}
+function closeBulkDeleteModal() {
+  document.getElementById('bulkDeleteModal').style.display = 'none';
+  document.getElementById('bulkDeletePasswordInput').value = '';
+}
+document.getElementById('bulkDeleteModal').addEventListener('click', function(e) {
+  if (e.target === this) closeBulkDeleteModal();
+});
+
+/* ── QR CODE SCANNER (html5-qrcode) ──────────────────────────────────────── */
+let html5QrScanner = null;
+const SCANNER_ELEMENT_ID = 'scanner-video-container';
+
+function openScannerModal() {
+  const modal = document.getElementById('scannerModal');
+  if (modal) {
+    modal.style.display = 'flex';
+    setTimeout(startScanner, 200);
+  }
+}
+
+function closeScannerModal() {
+  const modal = document.getElementById('scannerModal');
+  if (modal) modal.style.display = 'none';
+  stopScanner();
+}
+
+async function startScanner() {
+  const resultDiv = document.getElementById('scanner-result');
+  const videoContainer = document.getElementById(SCANNER_ELEMENT_ID);
+
+  if (resultDiv) resultDiv.style.display = 'none';
+
+  if (typeof Html5Qrcode === 'undefined') {
+    showScannerError('❌ QR library failed to load. Check your internet connection and refresh.');
+    return;
+  }
+
+  await stopScanner();
+
+  if (videoContainer) {
+    videoContainer.innerHTML = `
+      <div id="scanner-guide" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+           width:70%;height:70%;border:2px solid rgba(102,126,234,0.6);border-radius:16px;
+           box-shadow:0 0 0 4px rgba(102,126,234,0.2);pointer-events:none;z-index:10;"></div>`;
+  }
+
+  try {
+    html5QrScanner = new Html5Qrcode(SCANNER_ELEMENT_ID);
+
+    const config = {
+      fps: 10,
+      qrbox: { width: 220, height: 220 },
+      aspectRatio: 1.0,
+      videoConstraints: {
+        facingMode: { ideal: 'environment' }
+      }
+    };
+
+    await html5QrScanner.start(
+      { facingMode: { ideal: 'environment' } },
+      config,
+      (decodedText) => handleScanResult(decodedText),
+      (_errorMsg) => {}
+    );
+
+  } catch (err) {
+    html5QrScanner = null;
+    console.error('QR scanner error:', err);
+
+    let msg = '❌ Camera error: ' + (err.message || err);
+    if (err && (err.toString().includes('NotAllowedError') || err.toString().includes('Permission'))) {
+      msg = '❌ Camera permission denied. Please allow camera access in your browser settings and try again.';
+    } else if (err && err.toString().includes('NotFound')) {
+      msg = '❌ No camera found on this device.';
+    } else if (err && err.toString().includes('NotReadable')) {
+      msg = '❌ Camera is already in use by another app. Close it and try again.';
+    } else if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      msg = '❌ Camera requires HTTPS. Your site is running over ' + location.protocol + ' — please use HTTPS.';
+    }
+    showScannerError(msg);
+  }
+}
+
+async function stopScanner() {
+  if (html5QrScanner) {
+    try {
+      const state = html5QrScanner.getState();
+      if (state === 2 || state === 3) {
+        await html5QrScanner.stop();
+      }
+      html5QrScanner.clear();
+    } catch (e) {
+      console.warn('Stop error (safe to ignore):', e);
+    }
+    html5QrScanner = null;
+  }
+}
+
+function showScannerError(message) {
+  const container = document.getElementById(SCANNER_ELEMENT_ID);
+  if (container) {
+    container.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:center;min-height:300px;padding:24px;text-align:center;">
+        <div>
+          <div style="font-size:48px;margin-bottom:16px;">📷</div>
+          <div style="color:#EF5350;font-size:14px;line-height:1.6;">${message}</div>
+          <button onclick="restartScanner()" class="btn btn-primary"
+                  style="margin-top:20px;background:linear-gradient(135deg,#667eea,#764ba2);border:none;">
+            🔄 Try Again
+          </button>
+        </div>
+      </div>`;
+  }
+}
+
+function handleScanResult(content) {
+  const resultDiv = document.getElementById('scanner-result');
+
+  const jobMatch = content.match(/(MAK-\d{8}-[A-Z0-9]{6})/i);
+  const jobId = jobMatch ? jobMatch[1] : null;
+
+  if (jobId) {
+    if (resultDiv) {
+      resultDiv.innerHTML = '✅ Job found! Redirecting to ' + jobId + '...';
+      resultDiv.style.cssText = 'display:block;background:rgba(77,182,172,0.1);border:1px solid rgba(77,182,172,0.3);color:#4DB6AC;margin-top:16px;padding:14px;border-radius:16px;';
+    }
+    stopScanner();
+    setTimeout(() => {
+      closeScannerModal();
+      window.location.href = '/admin/jobs/' + jobId;
+    }, 600);
+  } else {
+    if (resultDiv) {
+      resultDiv.innerHTML = '❌ Invalid QR code. Scanned: ' + content.substring(0, 60);
+      resultDiv.style.cssText = 'display:block;background:rgba(239,83,80,0.1);border:1px solid rgba(239,83,80,0.3);color:#EF5350;margin-top:16px;padding:14px;border-radius:16px;';
+      setTimeout(() => { resultDiv.style.display = 'none'; }, 3000);
+    }
+  }
+}
+
+async function restartScanner() {
+  const resultDiv = document.getElementById('scanner-result');
+  if (resultDiv) resultDiv.style.display = 'none';
+  await stopScanner();
+  setTimeout(startScanner, 400);
+}
+
+document.addEventListener('click', function(e) {
+  const modal = document.getElementById('scannerModal');
+  if (e.target === modal) closeScannerModal();
+});
+</script>
+{% endblock %}

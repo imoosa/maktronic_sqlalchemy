@@ -1,0 +1,634 @@
+{% extends 'shared/base.html' %}
+{% block title %}{{ job.job_id }} — Manager{% endblock %}
+{% block page_title %}{{ job.job_id }}{% endblock %}
+{% block page_sub %}{{ job.customer_name }} · {{ job.item_type }}{% endblock %}
+
+{% block nav %}
+<div class="nav-section">
+  <div class="nav-label">Main</div>
+  {% if can_dashboard %}<a href="/manager" class="nav-item"><span class="icon">📊</span> Dashboard</a>{% endif %}
+  {% if can_view_jobs %}<a href="/manager/jobs" class="nav-item active"><span class="icon">📋</span> All Jobs</a>{% endif %}
+</div>
+{% endblock %}
+
+{% block head_styles %}
+<style>
+  /* ── Layout ─────────────────────────────────────────────────────────────── */
+  .job-detail-container {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 768px) {
+    .job-detail-container { grid-template-columns: 1fr; }
+  }
+  .timeline { max-height:340px; overflow-y:auto; padding-right:6px; }
+  .photo-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)); gap:10px; margin-top:8px; }
+  .photo-thumb { width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:10px; border:2px solid var(--border); cursor:zoom-in; transition: border-color 0.2s, transform 0.15s; }
+  .photo-thumb:hover { border-color: var(--accent); transform: scale(1.03); }
+
+  /* ── Status pill ─────────────────────────────────────────────────────────── */
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 12px; border-radius: 20px;
+    font-size: 12px; font-weight: 600;
+  }
+
+  /* ── Info banners ────────────────────────────────────────────────────────── */
+  .info-banner {
+    border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 6px;
+  }
+  .info-banner.yellow { background:rgba(255,213,79,.1); border:1px solid rgba(255,213,79,.3); color:var(--yellow); }
+  .info-banner.green  { background:rgba(77,182,172,.1);  border:1px solid rgba(77,182,172,.3); color:var(--green); }
+  .info-banner.red    { background:rgba(239,83,80,.1);   border:1px solid rgba(239,83,80,.3);  color:#EF5350; }
+  .info-banner.blue   { background:rgba(74,158,255,.1);  border:1px solid rgba(74,158,255,.2); color:var(--blue); }
+  .info-banner.muted  { background:var(--bg3); color:var(--muted); text-align:center; }
+
+  /* ── Repair Journey ──────────────────────────────────────────────────────── */
+  .repair-journey-card { overflow: hidden; margin-bottom: 20px; }
+  .repair-journey-card .card-header { padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .repair-journey-card .card-title  { font-size: 16px; font-weight: 700; }
+
+  .progress-track {
+    display: flex;
+    align-items: flex-start;
+    padding: 28px 20px 24px;
+    overflow-x: auto;
+    gap: 0;
+    -webkit-overflow-scrolling: touch;
+  }
+  .progress-step {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 1;
+    min-width: 68px;
+    position: relative;
+  }
+  .step-dot {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--bg3);
+    border: 3px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+    position: relative;
+    z-index: 1;
+    transition: border-color 0.3s, background 0.3s;
+  }
+  .step-dot.done    { background: var(--green);  border-color: var(--green);  color:#fff; font-size:16px; }
+  .step-dot.current { background: var(--accent); border-color: var(--accent); color:#fff; box-shadow:0 0 0 4px rgba(255,107,43,.2); }
+  .step-label {
+    position: absolute;
+    top: 46px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    text-align: center;
+    max-width: 80px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .step-dot.done .step-label, .step-dot.current .step-label { color: var(--text); }
+  .step-line {
+    flex: 1;
+    height: 3px;
+    background: var(--border);
+    margin-top: 18px;
+    min-width: 12px;
+    transition: background 0.3s;
+  }
+  .step-line.done { background: var(--green); }
+
+  /* ── WhatsApp notification list ─────────────────────────────────────────── */
+  .wa-notif-list { display:flex; flex-direction:column; gap:0; }
+  .wa-notif-item {
+    display:flex; align-items:center; gap:12px;
+    padding:10px 0; border-bottom:1px solid var(--border);
+    opacity:0.5; transition:opacity .2s;
+  }
+  .wa-notif-item:last-child { border-bottom:none; }
+  .wa-notif-item.sent { opacity:1; }
+  .wa-notif-icon { font-size:18px; flex-shrink:0; }
+  .wa-notif-body { flex:1; }
+  .wa-notif-label { font-size:13px; font-weight:600; color:var(--text); }
+  .wa-notif-sub   { font-size:11px; color:var(--muted); margin-top:1px; }
+  .wa-tick { font-size:14px; flex-shrink:0; }
+  .wa-tick.green { color:var(--green); }
+  .wa-tick.grey  { color:var(--border); }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+  
+  @keyframes modalSlideIn {
+    from {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(-10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+
+
+{# ── WhatsApp status booleans ─────────────────────────────────────────────── #}
+{% set wa_job_created   = true %}
+{% set wa_estimate_sent = job.status in ['estimate_sent','estimate_approved','estimate_rejected','sent_for_repair','repair_done','invoice_uploaded','payment_received','dispatched','closed'] %}
+{% set wa_repair_start  = job.status in ['sent_for_repair','repair_done','invoice_uploaded','payment_received','dispatched','closed'] %}
+{% set wa_invoice_sent  = job.status in ['invoice_uploaded','payment_received','dispatched','closed'] %}
+{% set wa_payment_recv  = job.status in ['payment_received','dispatched','closed'] %}
+{% set wa_dispatched    = job.status in ['dispatched','closed'] %}
+{% set wa_closed        = job.status == 'closed' %}
+
+<!-- ═══ 1. REPAIR JOURNEY ═══════════════════════════════════════════════════ -->
+{% set STATUS_ORDER = status_order %}
+{% set step_idx = STATUS_ORDER.index(job.status) if job.status in STATUS_ORDER else -1 %}
+{% set display_steps = STATUS_ORDER %}
+
+<div class="card repair-journey-card">
+  <div class="card-header">
+    <span class="card-title">🛠️ Repair Journey</span>
+    {% set s = status_flow.get(job.status, {'label': job.status, 'icon': '•', 'color': 'var(--muted)'}) %}
+    <span class="badge badge-{{ job.status }}">{{ s.icon }} {{ s.label }}</span>
+  </div>
+
+  {% if job.status in ['not_repairable','estimate_rejected'] %}
+  <div style="padding:20px">
+    <div class="info-banner red">
+      {{ s.icon }} {{ s.label }}
+      {% if job.not_repairable_reason %} — {{ job.not_repairable_reason }}{% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="progress-track">
+    {% for step in display_steps %}
+    {% set si = loop.index0 %}
+    {% if not loop.first %}<div class="step-line {% if si <= step_idx %}done{% endif %}"></div>{% endif %}
+    <div class="progress-step">
+      <div class="step-dot {% if si < step_idx %}done{% elif si == step_idx %}current{% endif %}"
+           title="{{ status_flow.get(step,{}).get('label',step) }}">
+        {% if si < step_idx %}✓{% else %}{{ status_flow.get(step,{}).get('icon','•') }}{% endif %}
+        <span class="step-label">{{ status_flow.get(step,{}).get('label',step) }}</span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+
+<!-- ═══ 2. ACTIONS ═══════════════════════════════════════════════════════════ -->
+<div class="card mb-6 action-section">
+  <div class="card-header"><span class="card-title">⚡ Actions</span></div>
+  <div style="display:flex;flex-direction:column;gap:10px;padding-bottom:4px">
+
+    {# ── Assign technician — requires edit_jobs ── #}
+    {% if can_edit %}
+    <div>
+      <label class="form-label" style="font-size:12px;margin-bottom:4px">Assign / Reassign Technician</label>
+      <form method="POST" action="/manager/jobs/{{ job.job_id }}/update" style="display:flex;gap:8px">
+        <input type="hidden" name="action" value="assign_tech">
+        <select name="tech_id" class="form-control" style="flex:1;font-size:13px">
+          <option value="">— Unassigned —</option>
+          {% for tech in technicians %}
+          <option value="{{ tech.id }}" {% if job.assigned_tech_id == tech.id %}selected{% endif %}>{{ tech.name }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-secondary btn-sm">Assign</button>
+      </form>
+    </div>
+    {% endif %}
+
+    {# ── Estimate: approve / reject — requires edit_jobs ── #}
+    {% if job.status == 'estimate_sent' %}
+    <div class="info-banner yellow">
+      ⏳ Estimate of <strong>₹{{ "%.2f"|format(job.estimate_amount or 0) }}</strong> awaiting your decision.
+    </div>
+    {% if can_edit %}
+    <div style="display:flex;gap:8px">
+      <form method="POST" action="/manager/jobs/{{ job.job_id }}/update" style="flex:1">
+        <input type="hidden" name="action" value="approve_estimate">
+        <button type="submit" class="btn btn-success" style="width:100%">✅ Approve Estimate</button>
+      </form>
+      <button onclick="openModal('rejectEstimateModal')" class="btn btn-danger" style="flex:1">🚫 Reject</button>
+    </div>
+    {% else %}
+    <div class="info-banner muted">🔒 You don't have permission to approve/reject estimates.</div>
+    {% endif %}
+    {% endif %}
+
+    {# ── Close job — requires edit_jobs ── #}
+    {% if job.status not in ['closed'] and can_edit %}
+    <form method="POST" action="/manager/jobs/{{ job.job_id }}/update"
+          onsubmit="return confirm('Close this job? Customer will be notified.')">
+      <input type="hidden" name="action" value="close">
+      <button type="submit" class="btn btn-secondary" style="width:100%;margin-top:4px">🔒 Close Job</button>
+    </form>
+    {% endif %}
+
+    {# ── Delete job — requires delete_jobs ── #}
+    {% if can_delete %}
+    <form method="POST" action="/manager/jobs/{{ job.job_id }}/delete"
+          onsubmit="return confirm('⚠️ Permanently delete job {{ job.job_id }}? This cannot be undone.')">
+      <button type="submit" class="btn btn-danger" style="width:100%;margin-top:4px">🗑️ Delete Job</button>
+    </form>
+    {% endif %}
+
+  </div>
+</div>
+
+<!-- ═══ 3. WHATSAPP NOTIFICATIONS ════════════════════════════════════════════ -->
+<div class="card mb-6">
+  <div class="card-header">
+    <span class="card-title">💬 WhatsApp Notifications</span>
+  </div>
+  <div class="wa-notif-list" style="padding:14px 16px">
+
+    {% macro wa_row(label, sub, sent) %}
+    <div class="wa-notif-item {% if sent %}sent{% endif %}">
+      <div class="wa-notif-icon">💬</div>
+      <div class="wa-notif-body">
+        <div class="wa-notif-label">{{ label }}</div>
+        <div class="wa-notif-sub">{{ sub }}</div>
+      </div>
+      <span class="wa-tick {% if sent %}green{% else %}grey{% endif %}">
+        {% if sent %}✅{% else %}⬜{% endif %}
+      </span>
+    </div>
+    {% endmacro %}
+
+    {{ wa_row('Job Created',        'Sent when job was registered',                       wa_job_created) }}
+    {{ wa_row('Estimate Sent',      'Sent when tech submitted estimate for approval',      wa_estimate_sent) }}
+    {{ wa_row('Repair Started',     'Sent when estimate approved & repair begun',          wa_repair_start) }}
+    {{ wa_row('Job Closed',         'Sent when job is fully closed',                       wa_closed) }}
+
+  </div>
+</div>
+
+<!-- QR Code Card - Modern Design -->
+<div class="card mb-4" id="qrcode-card" style="overflow: hidden;">
+  <div class="card-header" style="background: linear-gradient(135deg, var(--bg2) 0%, var(--card) 100%);">
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <div style="width: 36px; height: 36px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+        📱
+      </div>
+      <div>
+        <span class="card-title" style="font-size: 18px;">QR Code</span>
+        <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">Scan to open job details</div>
+      </div>
+    </div>
+    <div style="display: flex; gap: 8px;">
+      <button onclick="printQRCode()" class="btn btn-secondary btn-sm" style="display: flex; align-items: center; gap: 6px; padding: 6px 14px;">
+        <span>🖨️</span> <span>Print</span>
+      </button>
+    </div>
+  </div>
+  
+  <div style="padding: 24px 20px;">
+    <!-- QR Code Container -->
+    <div style="display: flex; justify-content: center; margin-bottom: 20px;">
+      <div id="qr-loading" style="display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--muted);">
+        <div style="width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: #667eea; border-radius: 50%; animation: spin 1s linear infinite;"></div>
+        <span style="font-size: 13px;">Generating QR code...</span>
+      </div>
+      <div id="qr-code-display" style="display: none; background: white; padding: 16px; border-radius: 20px; box-shadow: 0 8px 24px rgba(0,0,0,0.12);"></div>
+    </div>
+    
+    <!-- Job Info Footer -->
+    <div style="border-top: 1px solid var(--border); padding-top: 16px; margin-top: 8px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="background: var(--bg3); padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; color: var(--accent);">
+            {{ job.job_id }}
+          </span>
+          <span style="font-size: 12px; color: var(--muted);">•</span>
+          <span style="font-size: 13px; font-weight: 500;">{{ job.customer_name or '—' }}</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span style="font-size: 11px; color: var(--muted);">{{ job.item_type or 'Device' }}</span>
+          {% if job.received_at %}
+          <span style="font-size: 10px; color: var(--muted); background: var(--bg3); padding: 2px 8px; border-radius: 12px;">
+            📅 {{ job.received_at.strftime('%Y-%m-%d') if job.received_at else '' }}
+          </span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Hidden QR code print area -->
+<div id="qr-print-area" style="display:none; text-align: center; background: white; padding: 0; margin: 0;">
+  <div style="background: white; padding: 16px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+    <div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 2px solid #667eea;">
+      <div style="font-size: 10px; color: #667eea; font-weight: 600; letter-spacing: 1px;">MAKTRONICS REPAIR</div>
+      <div style="font-size: 8px; color: #999; margin-top: 2px;">Service Ticket</div>
+    </div>
+    <div style="font-family: monospace; font-size: 11px; font-weight: 700; color: #333; margin-bottom: 12px; background: #f5f5f5; display: inline-block; padding: 4px 12px; border-radius: 20px;">
+      {{ job.job_id }}
+    </div>
+    <div id="qr-print-container" style="display: flex; justify-content: center; margin: 12px 0;"></div>
+    <div style="margin-top: 12px; padding-top: 8px; border-top: 1px solid #eee;">
+      <div style="font-size: 9px; font-weight: 600; color: #333;">{{ job.customer_name or '—' }}</div>
+      <div style="font-size: 8px; color: #666; margin-top: 2px;">{{ job.item_type or 'Device' }}</div>
+      {% if job.received_at %}
+      <div style="font-size: 7px; color: #999; margin-top: 4px;">{{ job.received_at.strftime('%Y-%m-%d') if job.received_at else '' }}</div>
+      {% endif %}
+    </div>
+    <div style="margin-top: 10px; font-size: 6px; color: #aaa; text-align: center;">
+      Scan with any QR reader
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 4. TWO-COLUMN DETAIL CARDS ════════════════════════════════════════════ -->
+<div class="job-detail-container">
+  <!-- ─── LEFT COLUMN ───────────────────────────────────────────────────── -->
+  <div>
+    <!-- Customer Info -->
+    <div class="card mb-4">
+      <div class="card-header"><span class="card-title">👤 Customer</span></div>
+      <table style="font-size:13px;width:100%">
+        <tr><td style="padding:6px 0;color:var(--muted);width:90px">Name</td><td style="padding:6px 0;font-weight:500">{{ job.customer_name or '—' }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Phone</td><td style="padding:6px 0"><a href="tel:{{ job.customer_phone }}" style="color:var(--blue)">{{ job.customer_phone or '—' }}</a></td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Email</td><td style="padding:6px 0">{{ job.customer_email or '—' }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Tech</td><td style="padding:6px 0">{{ job.tech_name or '—' }}</td></tr>
+      </table>
+    </div>
+
+    <!-- Item Info -->
+    <div class="card mb-4">
+      <div class="card-header"><span class="card-title">📦 Item</span></div>
+      <table style="font-size:13px;width:100%">
+        <tr><td style="padding:6px 0;color:var(--muted);width:90px">Type</td><td style="padding:6px 0;font-weight:500">{{ job.item_type or '—' }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Job ID</td><td style="padding:6px 0"><code style="font-size:11px;color:var(--accent)">{{ job.job_id }}</code></td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Created</td><td style="padding:6px 0;font-size:12px">{{ job.received_at.strftime('%Y-%m-%d %H:%M') if job.received_at else '—' }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Problem</td><td style="padding:6px 0">{{ job.item_description or '—' }}</td></tr>
+        {% if job.notes %}<tr><td style="padding:6px 0;color:var(--muted)">Notes</td><td style="padding:6px 0">{{ job.notes }}</td></tr>{% endif %}
+      </table>
+    </div>
+
+    <!-- Inspection Findings -->
+    {% if job.inspection_findings %}
+    <div class="card mb-4">
+      <div class="card-header"><span class="card-title">🔍 Inspection Findings</span></div>
+      <div style="font-size:13px;color:var(--text)">{{ job.inspection_findings }}</div>
+    </div>
+    {% endif %}
+
+    <!-- Estimate -->
+    {% if job.estimate_amount %}
+    <div class="card mb-4">
+      <div class="card-header"><span class="card-title">📄 Estimate</span></div>
+      <table style="font-size:13px;width:100%">
+        <tr><td style="padding:6px 0;color:var(--muted);width:90px">Amount</td><td style="padding:6px 0;font-weight:700;color:var(--green)">₹{{ "%.2f"|format(job.estimate_amount) }}</td></tr>
+        {% if job.estimate_notes %}<tr><td style="padding:6px 0;color:var(--muted)">Notes</td><td style="padding:6px 0">{{ job.estimate_notes }}</td></tr>{% endif %}
+        <tr><td style="padding:6px 0;color:var(--muted)">Status</td><td style="padding:6px 0">
+          {% if job.status in ['estimate_approved','sent_for_repair','repair_done','invoice_uploaded','payment_received','dispatched','closed'] %}
+            <span style="color:var(--green);font-weight:600">✅ Approved</span>
+          {% elif job.status == 'estimate_rejected' %}
+            <span style="color:var(--red);font-weight:600">🚫 Rejected</span>
+          {% else %}
+            <span style="color:var(--yellow);font-weight:600">⏳ Pending</span>
+          {% endif %}
+        </td></tr>
+      </table>
+    </div>
+    {% endif %}
+
+    <!-- Repair Details -->
+    {% if job.repair_findings %}
+    <div class="card mb-4">
+      <div class="card-header"><span class="card-title">🔧 Repair Details</span></div>
+      <table style="font-size:13px;width:100%">
+        <tr><td style="padding:6px 0;color:var(--muted);width:90px">Findings</td><td style="padding:6px 0">{{ job.repair_findings }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Parts</td><td style="padding:6px 0">₹{{ "%.2f"|format(job.parts_cost or 0) }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Labour</td><td style="padding:6px 0">₹{{ "%.2f"|format(job.labour_cost or 0) }}</td></tr>
+        <tr style="border-top:1px solid var(--border)">
+          <td style="padding:8px 0;font-weight:700">Total</td>
+          <td style="padding:8px 0;color:var(--green);font-weight:700;font-size:15px">₹{{ "%.2f"|format(job.total_amount or 0) }}</td>
+        </tr>
+      </table>
+    </div>
+    {% endif %}
+
+    <!-- Photos -->
+    <div class="card mb-4">
+      <div class="card-header">
+        <span class="card-title">📸 Photos</span>
+      </div>
+      {% if photos %}
+      <div class="photo-grid">
+        {% for p in photos %}
+        <img src="/static/uploads/{{ p.photo_path }}" class="photo-thumb"
+             onclick="window.open(this.src)" loading="lazy" alt="photo">
+        {% endfor %}
+      </div>
+      {% else %}
+      <div style="color:var(--muted);font-size:13px">No photos yet</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- ─── RIGHT COLUMN ──────────────────────────────────────────────────── -->
+  <div>
+    <!-- Dispatch Info -->
+    {% if job.tracking_number %}
+    <div class="card mb-4">
+      <div class="card-header"><span class="card-title">🚚 Dispatch Info</span></div>
+      <table style="font-size:13px;width:100%">
+        <tr><td style="padding:6px 0;color:var(--muted);width:90px">Courier</td><td style="padding:6px 0">{{ job.courier_name or '—' }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Tracking</td><td style="padding:6px 0;font-weight:600">{{ job.tracking_number }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Date</td><td style="padding:6px 0">{{ job.dispatch_date or '—' }}</td></tr>
+        <tr><td style="padding:6px 0;color:var(--muted)">Expected</td><td style="padding:6px 0">{{ job.expected_delivery or '—' }}</td></tr>
+      </table>
+      {% if job.courier_receipt_path %}
+      <a href="/static/uploads/{{ job.courier_receipt_path }}" target="_blank"
+         class="btn btn-secondary btn-sm" style="margin-top:10px">🧾 View Receipt</a>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Activity Log -->
+    <div class="card">
+      <div class="card-header"><span class="card-title">📜 Activity Log</span></div>
+      {% if logs %}
+      <div class="timeline">
+        {% for log in logs %}
+        <div class="timeline-item">
+          <div class="timeline-meta">{{ log.user_name or 'System' }} · {{ log.created_at[:16] if log.created_at else '—' }}</div>
+          <div class="timeline-content">{{ log.action }}</div>
+          {% if log.details %}<div class="timeline-details">{{ log.details }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div style="color:var(--muted);font-size:13px">No activity yet</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Reject Estimate Modal -->
+<div class="modal-overlay" id="rejectEstimateModal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">🚫 Reject Estimate</div>
+      <button class="modal-close" onclick="closeModal('rejectEstimateModal')">✕</button>
+    </div>
+    <form method="POST" action="/manager/jobs/{{ job.job_id }}/update">
+      <input type="hidden" name="action" value="reject_estimate">
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">Rejection Reason</label>
+          <textarea name="rejection_reason" class="form-control" rows="3"
+                    placeholder="Why is this estimate being rejected?"></textarea>
+        </div>
+        <div class="info-banner red">⚠️ Customer will be notified of the rejection via WhatsApp.</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('rejectEstimateModal')">Cancel</button>
+        <button type="submit" class="btn btn-danger">🚫 Confirm Reject</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+
+<script>
+function openModal(modalId) {
+  document.getElementById(modalId).style.display = 'flex';
+}
+
+function closeModal(modalId) {
+  document.getElementById(modalId).style.display = 'none';
+}
+
+// Close modal when clicking outside
+document.addEventListener('click', function(e) {
+  if (e.target.classList.contains('modal-overlay')) {
+    e.target.style.display = 'none';
+  }
+});
+
+/* ── QR CODE GENERATION ────────────────────────────────────────────────────── */
+function generateQRCode() {
+  const currentUrl = window.location.href.split('?')[0];
+  const loadingDiv = document.getElementById('qr-loading');
+  const displayDiv = document.getElementById('qr-code-display');
+  const printContainer = document.getElementById('qr-print-container');
+  
+  if (!displayDiv) return;
+  
+  displayDiv.innerHTML = '';
+  if (printContainer) printContainer.innerHTML = '';
+  
+  try {
+    const qr = new QRCode(displayDiv, {
+      text: currentUrl,
+      width: 200,
+      height: 200,
+      colorDark: "#1a1a2e",
+      colorLight: "#ffffff",
+      correctLevel: QRCode.CorrectLevel.H
+    });
+    
+    if (printContainer) {
+      new QRCode(printContainer, {
+        text: currentUrl,
+        width: 130,
+        height: 130,
+        colorDark: "#000000",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.H
+      });
+    }
+    
+    loadingDiv.style.display = 'none';
+    displayDiv.style.display = 'block';
+  } catch (error) {
+    console.error("QR generation failed:", error);
+    loadingDiv.innerHTML = '<div style="color:#EF5350; text-align:center;">❌ Failed to generate QR code</div>';
+  }
+}
+
+function printQRCode() {
+  const printArea = document.getElementById('qr-print-area');
+  if (printArea) {
+    printArea.style.display = 'flex';
+    window.print();
+    setTimeout(() => {
+      printArea.style.display = 'none';
+    }, 500);
+  }
+}
+
+// Initialize
+document.addEventListener('DOMContentLoaded', function() {
+  setTimeout(generateQRCode, 300);
+});
+
+// Print styles
+const printStyle = document.createElement('style');
+printStyle.textContent = `
+  @media print {
+    @page {
+      size: 2.2in 2.2in;
+      margin: 0;
+    }
+    body * {
+      visibility: hidden !important;
+    }
+    #qr-print-area,
+    #qr-print-area * {
+      visibility: visible !important;
+    }
+    #qr-print-area {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      display: flex !important;
+      justify-content: center !important;
+      align-items: center !important;
+      background: white !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    #qr-print-area > div {
+      box-shadow: none !important;
+    }
+  }
+`;
+document.head.appendChild(printStyle);
+</script>
+{% endblock %}
